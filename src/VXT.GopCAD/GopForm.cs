@@ -29,20 +29,20 @@ namespace VXT.GopCAD
         private readonly ProgressBar pb = new ProgressBar();
         private readonly Label lbStatus = new Label();
         private readonly Button btnGop = new Button();
+        private readonly Button btnXem = new Button();
+        private PreviewForm preview;
         private readonly Button btnDong = new Button();
         private bool running, cancel;
 
         public string ResultPath { get; private set; }
-        public bool OpenAfter => ckOpen.Checked || ckDanhSo.Checked;
-        public bool DanhSoAfter => ckDanhSo.Checked;
 
         public GopForm()
         {
-            Text = "VXT - Gộp nhiều file AutoCAD thành 1 file";
+            Text = "VXT - Gộp nhiều file AutoCAD thành 1 file (vẫn thao tác được trên CAD khi cửa sổ đang mở)";
             Font = new Font("Segoe UI", 9f);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
-            MinimizeBox = false;
+            MinimizeBox = true;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(760, 584);
             AllowDrop = true;
@@ -128,9 +128,16 @@ namespace VXT.GopCAD
 
             pb.SetBounds(12, 528, 736, 16);
             Controls.Add(pb);
-            lbStatus.SetBounds(12, 552, 530, 22);
+            lbStatus.SetBounds(12, 552, 440, 22);
             lbStatus.Text = "Kéo thả file/thư mục DWG vào danh sách hoặc bấm \"Thêm file...\"";
             Controls.Add(lbStatus);
+
+            btnXem.Text = "Xem trước";
+            btnXem.SetBounds(462, 549, 90, 28);
+            btnXem.Click += (s, e) => XemTruoc();
+            Controls.Add(btnXem);
+            var tip = new ToolTip();
+            tip.SetToolTip(btnXem, "Xem trước các bản vẽ sẽ nằm ở đâu trong file gộp, kích thước, số đối tượng, lỗi (chưa tạo file)");
 
             btnGop.Text = "Gộp";
             btnGop.SetBounds(560, 549, 90, 28);
@@ -146,7 +153,11 @@ namespace VXT.GopCAD
             lv.DragEnter += OnDragEnter;
             lv.DragDrop += OnDragDrop;
             lv.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) XoaChon(); };
-            FormClosing += (s, e) => { if (running) { cancel = true; e.Cancel = true; } };
+            FormClosing += (s, e) =>
+            {
+                if (running) { cancel = true; e.Cancel = true; return; }
+                if (preview != null && !preview.IsDisposed) preview.Close();
+            };
         }
 
         private void AddBtn(string text, int x, ref int y, EventHandler h)
@@ -265,19 +276,19 @@ namespace VXT.GopCAD
 
         // ================= Gộp =================
 
-        private void Gop()
+        /// <summary>Đọc tùy chọn trên hộp thoại. Trả về null và báo lỗi nếu chưa hợp lệ.</summary>
+        private MergeOptions DocTuyChon(bool canFileKetQua)
         {
-            if (running) { cancel = true; return; }
-            if (lv.Items.Count == 0) { Bao("Chưa có file nào trong danh sách."); return; }
+            if (lv.Items.Count == 0) { Bao("Chưa có file nào trong danh sách."); return null; }
             string outp = tbOut.Text.Trim();
-            if (outp.Length == 0) { Bao("Chưa chọn file kết quả."); return; }
-            if (!outp.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase)) outp += ".dwg";
+            if (canFileKetQua)
+            {
+                if (outp.Length == 0) { Bao("Chưa chọn file kết quả."); return null; }
+                if (!outp.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase)) outp += ".dwg";
+            }
             if (!double.TryParse(tbGap.Text.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float,
                                  System.Globalization.CultureInfo.InvariantCulture, out double gap) || gap < 0)
-            { Bao("Khoảng cách không hợp lệ."); return; }
-            if (File.Exists(outp) &&
-                MessageBox.Show(this, "File kết quả đã có, ghi đè?", "VXT", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                return;
+            { Bao("Khoảng cách không hợp lệ."); return null; }
 
             var o = new MergeOptions
             {
@@ -294,10 +305,42 @@ namespace VXT.GopCAD
                 SheetToModel = ckSheet.Checked
             };
             foreach (ListViewItem it in lv.Items) o.Items.Add(new MergeItem { FilePath = (string)it.Tag });
+            return o;
+        }
+
+        // ================= Xem trước =================
+
+        private void XemTruoc()
+        {
+            if (running) return;
+            if (DocTuyChon(false) == null) return;
+            if (preview != null && !preview.IsDisposed)
+            {
+                preview.Activate();
+                preview.Build(); // tùy chọn có thể đã đổi -> vẽ lại
+                return;
+            }
+            preview = new PreviewForm(() => DocTuyChon(false), () => BeginInvoke(new Action(Gop)));
+            preview.FormClosed += (s, e) => preview = null;
+            preview.Show(this); // không chặn: vẫn thao tác được trên AutoCAD và hộp thoại gộp
+        }
+
+        // ================= Gộp =================
+
+        private void Gop()
+        {
+            if (running) { cancel = true; return; }
+            var o = DocTuyChon(true);
+            if (o == null) return;
+            string outp = o.OutputPath;
+            if (File.Exists(outp) &&
+                MessageBox.Show(this, "File kết quả đã có, ghi đè?", "VXT", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
 
             running = true;
             cancel = false;
             btnGop.Text = "Dừng";
+            btnXem.Enabled = false;
             UseWaitCursor = true;
             try
             {
@@ -324,7 +367,7 @@ namespace VXT.GopCAD
                 MessageBox.Show(this, msg, "VXT - Gộp CAD", MessageBoxButtons.OK,
                                 res.Errors.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
                 running = false;
-                if (ckOpen.Checked || ckDanhSo.Checked) { DialogResult = DialogResult.OK; Close(); }
+                if (ckOpen.Checked || ckDanhSo.Checked) MoKetQua(res.OutputPath, ckDanhSo.Checked);
             }
             catch (Exception ex)
             {
@@ -335,7 +378,28 @@ namespace VXT.GopCAD
             {
                 running = false;
                 btnGop.Text = "Gộp";
+                btnXem.Enabled = true;
                 UseWaitCursor = false;
+            }
+        }
+
+        /// <summary>Mở file gộp trong AutoCAD (cửa sổ gộp vẫn mở để gộp tiếp).</summary>
+        private void MoKetQua(string path, bool danhSo)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            try
+            {
+                var dm = AcApp.DocumentManager;
+                Autodesk.AutoCAD.ApplicationServices.Document nd = null;
+                foreach (Autodesk.AutoCAD.ApplicationServices.Document d in dm)
+                    if (string.Equals(d.Name, path, StringComparison.OrdinalIgnoreCase)) { nd = d; break; }
+                if (nd == null) nd = dm.Open(path, false);
+                else dm.MdiActiveDocument = nd;
+                if (danhSo && nd != null) nd.SendStringToExecute("VXTDANHSO ", true, false, true);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Không mở được file gộp:\n" + ex.Message, "VXT", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

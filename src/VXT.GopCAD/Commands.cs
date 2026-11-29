@@ -21,31 +21,22 @@ namespace VXT.GopCAD
         [CommandMethod("VXT", "VXTGOP", CommandFlags.Session)]
         public void Gop()
         {
-            string path = null;
-            bool danhSo = false;
-            using (var f = new GopForm())
+            // Hộp thoại không chặn (modeless): vẫn vẽ, sửa, zoom, mở file khác trên AutoCAD
+            // trong khi cửa sổ gộp đang mở. Gọi lại lệnh thì đưa cửa sổ cũ lên trước.
+            if (form != null && !form.IsDisposed)
             {
-                if (AcApp.ShowModalDialog(f) == System.Windows.Forms.DialogResult.OK && f.OpenAfter)
-                {
-                    path = f.ResultPath;
-                    danhSo = f.DanhSoAfter;
-                }
+                form.Show();
+                if (form.WindowState == System.Windows.Forms.FormWindowState.Minimized)
+                    form.WindowState = System.Windows.Forms.FormWindowState.Normal;
+                form.Activate();
+                return;
             }
-            if (path == null || !File.Exists(path)) return;
-            try
-            {
-                var nd = AcApp.DocumentManager.Open(path, false);
-                if (danhSo && nd != null)
-                {
-                    AcApp.DocumentManager.MdiActiveDocument = nd;
-                    nd.SendStringToExecute("VXTDANHSO ", true, false, true);
-                }
-            }
-            catch (System.Exception ex)
-            {
-                AcApp.ShowAlertDialog("Không mở được file gộp:\n" + ex.Message);
-            }
+            form = new GopForm();
+            form.FormClosed += (s, e) => form = null;
+            AcApp.ShowModelessDialog(null, form, false);
         }
+
+        private static GopForm form;
     }
 
     public class DanhSoCommands

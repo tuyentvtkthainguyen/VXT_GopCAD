@@ -20,7 +20,7 @@ namespace VXT.GopCAD.Core
         public event Action<int, int, string> Progress;
         public Func<bool> IsCancelled;
 
-        private class PlaceState
+        internal class PlaceState
         {
             public double X, RowTop, RowMaxH, Gap = -1;
             public int Col;
@@ -102,6 +102,39 @@ namespace VXT.GopCAD.Core
             return res;
         }
 
+        /// <summary>
+        /// Tính độ dời cho bản vẽ kế tiếp khi xếp thành hàng. Dùng chung cho lệnh gộp và cửa sổ
+        /// xem trước, nên hình xem trước luôn đúng vị trí trong file gộp.
+        /// </summary>
+        internal static Vector3d Place(PlaceState st, MergeOptions o, Extents3d e, double th)
+        {
+            double w = e.MaxPoint.X - e.MinPoint.X;
+            double h = e.MaxPoint.Y - e.MinPoint.Y;
+            if (st.Gap < 0)
+            {
+                st.Gap = o.Gap > 0 ? o.Gap : Math.Max(w, h) * 0.1;
+                if (st.Gap <= 0) st.Gap = 1000;
+            }
+            if (o.Columns > 0 && st.Col >= o.Columns)
+            {
+                st.RowTop -= st.RowMaxH + st.Gap;
+                st.X = 0; st.Col = 0; st.RowMaxH = 0;
+            }
+            // Góc trên-trái của bản vẽ đặt vào con trỏ (X, RowTop)
+            var disp = new Vector3d(st.X - e.MinPoint.X, st.RowTop - e.MaxPoint.Y, 0);
+            st.X += w + st.Gap;
+            st.Col++;
+            st.RowMaxH = Math.Max(st.RowMaxH, h + (o.Label ? th * 3 : 0));
+            return disp;
+        }
+
+        /// <summary>Cỡ chữ ghi tên file theo kích thước bản vẽ (giống lúc gộp).</summary>
+        internal static double LabelHeight(Extents3d e)
+        {
+            double th = Math.Max(e.MaxPoint.X - e.MinPoint.X, e.MaxPoint.Y - e.MinPoint.Y) * 0.02;
+            return th > 0 ? th : 2.5;
+        }
+
         private int MergeOne(Database outDb, MergeItem it, MergeOptions o, PlaceState st, bool first,
                              HashSet<string> usedLayoutNames, MergeResult res)
         {
@@ -134,24 +167,7 @@ namespace VXT.GopCAD.Core
                     th = Math.Max(w, h) * 0.02;
                     if (th <= 0) th = 2.5;
 
-                    if (o.Placement == PlacementMode.XepHang)
-                    {
-                        if (st.Gap < 0)
-                        {
-                            st.Gap = o.Gap > 0 ? o.Gap : Math.Max(w, h) * 0.1;
-                            if (st.Gap <= 0) st.Gap = 1000;
-                        }
-                        if (o.Columns > 0 && st.Col >= o.Columns)
-                        {
-                            st.RowTop -= st.RowMaxH + st.Gap;
-                            st.X = 0; st.Col = 0; st.RowMaxH = 0;
-                        }
-                        // Góc trên-trái của bản vẽ đặt vào con trỏ (X, RowTop)
-                        disp = new Vector3d(st.X - e.MinPoint.X, st.RowTop - e.MaxPoint.Y, 0);
-                        st.X += w + st.Gap;
-                        st.Col++;
-                        st.RowMaxH = Math.Max(st.RowMaxH, h + (o.Label ? th * 3 : 0));
-                    }
+                    if (o.Placement == PlacementMode.XepHang) disp = Place(st, o, e, th);
                 }
 
                 var dup = o.MangleDuplicates ? DuplicateRecordCloning.MangleName : DuplicateRecordCloning.Ignore;
@@ -200,7 +216,7 @@ namespace VXT.GopCAD.Core
 
         // ================= MODEL =================
 
-        private static void CollectModel(Database sdb, out ObjectIdCollection ids, out Extents3d? ext)
+        internal static void CollectModel(Database sdb, out ObjectIdCollection ids, out Extents3d? ext)
         {
             ids = new ObjectIdCollection();
             ext = null;

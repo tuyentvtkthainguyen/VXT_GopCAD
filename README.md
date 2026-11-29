@@ -47,7 +47,10 @@ Gỡ cài đặt: chạy `uninstall.bat`.
    - **Mỗi file thành 1 block**: gọn, dễ di chuyển từng bản vẽ.
    - **Thêm tên file vào trước tên layer**: tránh trường hợp hai file có layer cùng tên nhưng khác màu hoặc nét bị gộp làm một.
    - **Ghi tên file dưới mỗi bản vẽ**: chữ nằm trên layer `VXT_TEN_BAN_VE`, font Arial.
-4. Chọn file kết quả rồi bấm **Gộp**. Có thể bấm **Dừng** giữa chừng.
+4. Bấm **Xem trước** để kiểm tra trước khi gộp (chưa tạo file): cửa sổ xem trước vẽ giản lược từng bản vẽ đúng vị trí sẽ nằm trong file gộp, đánh số thứ tự, kèm bảng kích thước, số đối tượng, số layout sẽ chép, đơn vị và lỗi/cảnh báo của từng file. Lăn chuột để phóng to/thu nhỏ, giữ chuột để kéo, bấm đúp để xem toàn bộ, bấm vào một bản vẽ để chọn dòng tương ứng. Đổi tùy chọn ở hộp thoại gộp rồi bấm **Cập nhật** để xem lại. Ưng thì bấm **Gộp ngay**.
+5. Chọn file kết quả rồi bấm **Gộp**. Có thể bấm **Dừng** giữa chừng.
+
+**Vẫn thao tác được trên CAD:** cửa sổ gộp và cửa sổ xem trước không khóa AutoCAD. Trong lúc cửa sổ đang mở, anh vẫn vẽ, sửa, zoom, mở file khác bình thường. Gộp xong, file kết quả được mở ra và cửa sổ gộp vẫn còn để gộp tiếp. Gõ lại `VXTGOP` thì cửa sổ cũ được đưa lên trước.
 
 **Vì sao chạy nhanh:** từng file được đọc thẳng vào bộ nhớ, không mở lên màn hình, rồi chép đối tượng một lần (WblockClone).
 
@@ -88,8 +91,8 @@ Về SECURELOAD: script tạm đặt `SECURELOAD = 0` để nạp được DLL t
 
 ```
 VXT_GopCAD.sln
-src/VXT.GopCAD.Core/   MergeEngine.cs (lõi gộp), JobFile.cs, CoreCommands.cs (VXTGOPJOB)
-src/VXT.GopCAD/        GopForm.cs (giao diện), Commands.cs (VXTGOP + Ribbon)
+src/VXT.GopCAD.Core/   MergeEngine.cs (lõi gộp), PreviewEngine.cs (xem trước), JobFile.cs, CoreCommands.cs (VXTGOPJOB)
+src/VXT.GopCAD/        GopForm.cs (giao diện), PreviewForm.cs (xem trước), Commands.cs (VXTGOP + Ribbon)
 src/VXT.RevitXuatCAD/  App.cs, XuatSheetForm.cs, SheetExporter.cs, Models.cs
 bundle/PackageContents.xml   (tự nạp AutoCAD)
 build.bat / install.bat / uninstall.bat

@@ -2,7 +2,7 @@
 ; Cài cho người dùng hiện tại, không cần quyền Administrator.
 
 #define AppName "VXT Gop CAD"
-#define AppVer  "1.3.0"
+#define AppVer  "1.4.0"
 
 [Setup]
 AppId={{A0469322-E0DA-46BC-816C-0E54457AB8EA}

@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.PlottingServices;
 using AcApp = Autodesk.AutoCAD.ApplicationServices.Application;
@@ -213,7 +214,8 @@ namespace VXT.GopCAD.DanhSo
         private readonly DanhSoSettings ds = DanhSoSettings.Load();
         private List<KeyValuePair<string, string>> media = new List<KeyValuePair<string, string>>();
 
-        private readonly RadioButton rbFrame = new RadioButton(), rbLayout = new RadioButton();
+        private readonly RadioButton rbFrame = new RadioButton(), rbLayout = new RadioButton(), rbPick = new RadioButton();
+        private readonly List<SheetItem> picked = new List<SheetItem>();   // khung người dùng tự pick
         private readonly TextBox tbPattern = new TextBox(), tbOut = new TextBox();
         private readonly ComboBox cbDevice = new ComboBox(), cbMedia = new ComboBox(), cbCtb = new ComboBox(), cbSort = new ComboBox();
         private readonly RadioButton rbMerge = new RadioButton(), rbSplit = new RadioButton();
@@ -234,9 +236,10 @@ namespace VXT.GopCAD.DanhSo
             var left = new Panel { Bounds = new Rectangle(8, 8, 380, 604), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left };
             Controls.Add(left);
             int y = 0;
-            rbFrame.Text = "Khung bản vẽ trong Model"; rbFrame.SetBounds(4, y, 190, 22);
-            rbLayout.Text = "Layout"; rbLayout.SetBounds(200, y, 100, 22);
-            left.Controls.AddRange(new Control[] { rbFrame, rbLayout });
+            rbFrame.Text = "Khung theo tên block"; rbFrame.SetBounds(4, y, 150, 22);
+            rbLayout.Text = "Layout"; rbLayout.SetBounds(156, y, 70, 22);
+            rbPick.Text = "Tự pick khung"; rbPick.SetBounds(232, y, 140, 22);
+            left.Controls.AddRange(new Control[] { rbFrame, rbLayout, rbPick });
             y += 28;
             left.Controls.Add(new Label { Text = "Lọc tên block khung:", Bounds = new Rectangle(4, y + 3, 120, 20) });
             tbPattern.SetBounds(126, y, 160, 23);
@@ -279,6 +282,19 @@ namespace VXT.GopCAD.DanhSo
                 Text = "Chỉ in ra máy in / file trên máy này, không gửi dữ liệu đi đâu.",
                 Bounds = new Rectangle(4, y, 372, 20), ForeColor = Color.DimGray
             });
+            y += 24;
+
+            // ---- tự pick khung tên theo ý muốn
+            var gK = new GroupBox { Text = "Tự chọn khung để in (pick trên bản vẽ)", Bounds = new Rectangle(0, y, 376, 150) };
+            var bPick = new Button { Text = "➕ Pick từng khung tên (block)", Bounds = new Rectangle(10, 22, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
+            var bSame = new Button { Text = "➕ Pick 1 khung mẫu → lấy mọi khung cùng tên", Bounds = new Rectangle(10, 54, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
+            var bWin = new Button { Text = "➕ Chọn vùng 2 góc (khung không phải block)", Bounds = new Rectangle(10, 86, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
+            gK.Controls.AddRange(new Control[] { bPick, bSame, bWin });
+            gK.Controls.Add(new Label { Text = "Pick từng cái: in đúng thứ tự pick. Quét vùng: xếp theo hàng.", Bounds = new Rectangle(10, 120, 356, 20), ForeColor = Color.DimGray });
+            left.Controls.Add(gK);
+            bPick.Click += (s, e) => Pick(0);
+            bSame.Click += (s, e) => Pick(1);
+            bWin.Click += (s, e) => Pick(2);
 
             grid.SetBounds(396, 8, 596, 556);
             grid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
@@ -296,6 +312,7 @@ namespace VXT.GopCAD.DanhSo
             Btn("▼ Xuống", 70, (s, e) => MoveRow(1));
             Btn("Chọn hết", 70, (s, e) => { foreach (var it in Items) it.Use = true; Fill(); });
             Btn("Bỏ chọn", 66, (s, e) => { foreach (var it in Items) it.Use = false; Fill(); });
+            Btn("✖ Bỏ dòng", 76, (s, e) => RemoveRow());
             lbCount.SetBounds(bx + 6, 552, 120, 20); lbCount.Anchor = AnchorStyles.Bottom | AnchorStyles.Left; Controls.Add(lbCount);
 
             var btnGo = new Button { Text = "BẮT ĐẦU IN", Bounds = new Rectangle(790, 580, 112, 30), Font = new Font(Font, FontStyle.Bold), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
@@ -327,6 +344,7 @@ namespace VXT.GopCAD.DanhSo
 
             cbDevice.SelectedIndexChanged += (s, e) => LoadMedia();
             rbFrame.CheckedChanged += (s, e) => { if (!loading) LoadItems(); };
+            rbPick.CheckedChanged += (s, e) => { if (!loading && rbPick.Checked) LoadItems(); };
             cbSort.SelectedIndexChanged += (s, e) => { if (!loading) LoadItems(); };
             btnFind.Click += (s, e) => LoadItems();
             rbSplit.CheckedChanged += (s, e) => FixOut();
@@ -360,6 +378,13 @@ namespace VXT.GopCAD.DanhSo
 
         private void LoadItems()
         {
+            if (rbPick.Checked)
+            {
+                // khung tự pick: giữ đúng danh sách + thứ tự người dùng đã chọn
+                Items = picked;
+                Fill();
+                return;
+            }
             ds.LayoutMode = rbLayout.Checked;
             if (ds.LayoutMode) Items = DanhSoEngine.Layouts(db);
             else
@@ -386,6 +411,121 @@ namespace VXT.GopCAD.DanhSo
             foreach (var it in Items) grid.Rows.Add(it.Use, it.Use ? (++p).ToString() : "", it.Number, it.Name);
             lbCount.Text = $"{Items.Count(i => i.Use)}/{Items.Count} bản vẽ";
             loading = false;
+        }
+
+        /// <summary>Ẩn hộp thoại để người dùng pick khung trên bản vẽ (0: từng block, 1: mọi block cùng tên, 2: vùng 2 góc).</summary>
+        private void Pick(int mode)
+        {
+            var ed = doc.Editor;
+            var add = new List<SheetItem>();
+            using (var ui = ed.StartUserInteraction(this))
+            {
+                try
+                {
+                    if (mode == 0)
+                    {
+                        var po = new PromptSelectionOptions { MessageForAdding = "\nPick các khung tên cần in (pick từng cái = thứ tự in), Enter để xong: " };
+                        var r = ed.GetSelection(po, new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start, "INSERT") }));
+                        if (r.Status == PromptStatus.OK)
+                        {
+                            foreach (var id in r.Value.GetObjectIds()) { var it = FromBlock(id); if (it != null) add.Add(it); }
+                            bool byPick = r.Value.Cast<SelectedObject>().All(o => o.SelectionMethod == SelectionMethod.PickPoint);
+                            if (!byPick) add = DanhSoEngine.Sort(add, ds.Order);
+                        }
+                    }
+                    else if (mode == 1)
+                    {
+                        var peo = new PromptEntityOptions("\nPick 1 khung tên mẫu (lấy mọi khung cùng tên): ");
+                        peo.SetRejectMessage("\nPhải chọn block."); peo.AddAllowedClass(typeof(BlockReference), false);
+                        var r = ed.GetEntity(peo);
+                        if (r.Status == PromptStatus.OK)
+                        {
+                            string nm;
+                            ObjectId space;
+                            using (var tr = db.TransactionManager.StartTransaction())
+                            {
+                                var br = (BlockReference)tr.GetObject(r.ObjectId, OpenMode.ForRead);
+                                nm = DanhSoEngine.EffectiveName(tr, br); space = br.OwnerId;
+                                tr.Commit();
+                            }
+                            // tên có ký tự đại diện * ? # @ . ~ [ ] thì lọc theo đúng tên
+                            add = DanhSoEngine.FindFrames(db, space, nm, null)
+                                .Where(i => { using (var tr = db.TransactionManager.StartTransaction()) { var b = tr.GetObject(i.FrameId, OpenMode.ForRead) as BlockReference; var ok = b != null && DanhSoEngine.EffectiveName(tr, b).Equals(nm, StringComparison.OrdinalIgnoreCase); tr.Commit(); return ok; } })
+                                .ToList();
+                            add = DanhSoEngine.Sort(add, ds.Order);
+                        }
+                    }
+                    else
+                    {
+                        while (true)
+                        {
+                            var a = ed.GetPoint("\nGóc thứ nhất vùng in (Enter để xong): ");
+                            if (a.Status != PromptStatus.OK) break;
+                            var b = ed.GetCorner("\nGóc đối diện: ", a.Value);
+                            if (b.Status != PromptStatus.OK) break;
+                            var ucs = ed.CurrentUserCoordinateSystem;
+                            Point3d p = a.Value.TransformBy(ucs), q = b.Value.TransformBy(ucs);
+                            var it = new SheetItem
+                            {
+                                SpaceId = db.CurrentSpaceId, Handle = "",
+                                Min = new Point3d(Math.Min(p.X, q.X), Math.Min(p.Y, q.Y), 0), Max = new Point3d(Math.Max(p.X, q.X), Math.Max(p.Y, q.Y), 0),
+                                Name = "Vùng " + (picked.Count + add.Count + 1), Info = "Vùng 2 góc"
+                            };
+                            using (var tr = db.TransactionManager.StartTransaction())
+                            {
+                                it.SpaceName = DanhSoEngine.SpaceName(tr, (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForRead));
+                                tr.Commit();
+                            }
+                            if (it.W > 0 && it.H > 0) { add.Add(it); ed.WriteMessage($"\nĐã thêm {it.Name}."); }
+                        }
+                    }
+                }
+                catch (Exception ex) { ed.WriteMessage("\nVXTINPDF: " + ex.Message); }
+                ui.End();
+            }
+            // số / tên bản vẽ lấy theo thiết lập đánh số (thuộc tính hoặc text liên kết)
+            var blocks = add.Where(i => !i.FrameId.IsNull).ToList();
+            if (blocks.Count > 0) try { DanhSoEngine.ReadNumbers(db, blocks, ds); } catch { }
+            foreach (var it in add)
+            {
+                if (picked.Any(x => !x.FrameId.IsNull && x.FrameId == it.FrameId)) continue;
+                if (it.Name == "" && it.Number == "") it.Name = it.Info;
+                picked.Add(it);
+            }
+            loading = true; rbPick.Checked = true; loading = false;
+            Items = picked;
+            Fill();
+            Activate();
+        }
+
+        private SheetItem FromBlock(ObjectId id)
+        {
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var br = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
+                if (br == null) return null;
+                Extents3d e;
+                try { e = br.GeometricExtents; } catch { return null; }
+                if (e.MaxPoint.X - e.MinPoint.X <= 0 || e.MaxPoint.Y - e.MinPoint.Y <= 0) return null;
+                var btr = (BlockTableRecord)tr.GetObject(br.OwnerId, OpenMode.ForRead);
+                var it = new SheetItem
+                {
+                    FrameId = id, SpaceId = br.OwnerId, SpaceName = DanhSoEngine.SpaceName(tr, btr), Handle = br.Handle.ToString(),
+                    Min = e.MinPoint, Max = e.MaxPoint, Info = DanhSoEngine.EffectiveName(tr, br)
+                };
+                tr.Commit();
+                return it;
+            }
+        }
+
+        private void RemoveRow()
+        {
+            int i = grid.CurrentCell?.RowIndex ?? -1;
+            if (i < 0 || i >= Items.Count) return;
+            var it = Items[i];
+            Items.RemoveAt(i);
+            if (!ReferenceEquals(Items, picked)) picked.Remove(it);
+            Fill();
         }
 
         private void MoveRow(int d)

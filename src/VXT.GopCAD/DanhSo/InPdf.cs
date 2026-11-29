@@ -74,10 +74,159 @@ namespace VXT.GopCAD.DanhSo
         public static string FileNameOf(SheetItem it, int i) =>
             SafeName((it.Number != "" ? it.Number : (i + 1).ToString("00")) + (it.Name != "" ? " - " + it.Name : "")) + ".pdf";
 
+        /// <summary>
+        /// Ma trận WCS → DCS của khung nhìn Model (cửa sổ in trong Model tính theo DCS).
+        /// Bản vẽ có TARGET khác gốc toạ độ (vd. 180049,133835,-43045) mà dùng thẳng toạ độ WCS thì cửa sổ in lệch ra vùng trống → PDF trắng.
+        /// </summary>
+        private static Matrix3d ModelWcsToDcs(Document doc, Transaction tr)
+        {
+            ViewTableRecord v = null;
+            try { v = doc.Editor.GetCurrentView(); } catch { }
+            if (v != null)
+                using (v)
+                    return (Matrix3d.Rotation(-v.ViewTwist, v.ViewDirection, v.Target) *
+                            Matrix3d.Displacement(v.Target - Point3d.Origin) *
+                            Matrix3d.PlaneToWorld(v.ViewDirection)).Inverse();
+            var vt = (ViewportTable)tr.GetObject(doc.Database.ViewportTableId, OpenMode.ForRead);
+            if (!vt.Has("*Active")) return Matrix3d.Identity;
+            var a = (ViewportTableRecord)tr.GetObject(vt["*Active"], OpenMode.ForRead);
+            return (Matrix3d.Rotation(-a.ViewTwist, a.ViewDirection, a.Target) *
+                    Matrix3d.Displacement(a.Target - Point3d.Origin) *
+                    Matrix3d.PlaneToWorld(a.ViewDirection)).Inverse();
+        }
+
+        /// <summary>Thiết lập in cho 1 tờ (chuyển sang layout chứa tờ đó; khung trong Model in theo cửa sổ DCS, vừa khổ, tự xoay).</summary>
+        private static PlotInfo MakeInfo(Document doc, Transaction tr, SheetItem it, InSettings s)
+        {
+            var btr = (BlockTableRecord)tr.GetObject(it.SpaceId, OpenMode.ForRead);
+            var layout = (Layout)tr.GetObject(btr.LayoutId, OpenMode.ForRead);
+            // PlotEngine chỉ in được layout đang hiện hành (tránh lỗi eLayoutNotCurrent)
+            var lm = LayoutManager.Current;
+            if (!lm.CurrentLayout.Equals(layout.LayoutName, StringComparison.OrdinalIgnoreCase))
+                lm.CurrentLayout = layout.LayoutName;
+            // khung có thể đã bị di chuyển / sửa sau khi chọn: lấy lại phạm vi hiện tại
+            if (!it.IsLayout && !it.FrameId.IsNull && it.FrameId.IsValid && !it.FrameId.IsErased)
+                try
+                {
+                    var e = ((Entity)tr.GetObject(it.FrameId, OpenMode.ForRead)).GeometricExtents;
+                    it.Min = e.MinPoint; it.Max = e.MaxPoint;
+                }
+                catch { }
+            var pi = new PlotInfo { Layout = btr.LayoutId };
+            var ps = new PlotSettings(layout.ModelType);
+            ps.CopyFrom(layout);
+            var psv = PlotSettingsValidator.Current;
+            psv.SetPlotConfigurationName(ps, s.Device, null);
+            psv.RefreshLists(ps);
+            if (s.Media != "") try { psv.SetCanonicalMediaName(ps, s.Media); } catch { }
+            if (!it.IsLayout)
+            {
+                double z = it.Min.Z;
+                var pts = new[] { new Point3d(it.Min.X, it.Min.Y, z), new Point3d(it.Max.X, it.Min.Y, z), new Point3d(it.Max.X, it.Max.Y, z), new Point3d(it.Min.X, it.Max.Y, z) };
+                if (layout.ModelType)
+                {
+                    var m = ModelWcsToDcs(doc, tr);
+                    pts = pts.Select(p => p.TransformBy(m)).ToArray();
+                }
+                double x0 = pts.Min(p => p.X), x1 = pts.Max(p => p.X), y0 = pts.Min(p => p.Y), y1 = pts.Max(p => p.Y);
+                psv.SetPlotWindowArea(ps, new Extents2d(x0, y0, x1, y1));
+                psv.SetPlotType(ps, Autodesk.AutoCAD.DatabaseServices.PlotType.Window);
+                psv.SetUseStandardScale(ps, true);
+                psv.SetStdScaleType(ps, StdScaleType.ScaleToFit);
+                psv.SetPlotCentered(ps, true);
+                // xoay giấy theo hướng khung
+                psv.SetPlotRotation(ps, PlotRotation.Degrees000);
+                var paper = ps.PlotPaperSize;
+                bool paperLand = paper.X >= paper.Y, frameLand = (x1 - x0) >= (y1 - y0);
+                if (paperLand != frameLand) psv.SetPlotRotation(ps, PlotRotation.Degrees090);
+            }
+            else
+            {
+                psv.SetPlotType(ps, Autodesk.AutoCAD.DatabaseServices.PlotType.Layout);
+            }
+            if (s.StyleSheet != "") try { psv.SetCurrentStyleSheet(ps, s.StyleSheet); } catch { }
+            pi.OverrideSettings = ps;
+            var piv = new PlotInfoValidator { MediaMatchingPolicy = MatchingPolicy.MatchEnabled };
+            piv.Validate(pi);
+            return pi;
+        }
+
+        /// <summary>
+        /// Xem trước bản in (cửa sổ Preview của AutoCAD), có nút tờ trước / tờ sau.
+        /// Trả về true nếu người dùng bấm nút In (Plot) trong cửa sổ xem trước.
+        /// </summary>
+        public static bool Preview(Document doc, List<SheetItem> items, InSettings s, int start, out string error)
+        {
+            error = null;
+            var use = items.Where(i => i.Use && (i.FrameId.IsNull || (i.FrameId.IsValid && !i.FrameId.IsErased))).ToList();
+            if (use.Count == 0) { error = "Không có bản vẽ nào được chọn."; return false; }
+            if (PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting) { error = "AutoCAD đang in việc khác, hãy thử lại sau."; return false; }
+            int k = Math.Max(0, Math.Min(start, use.Count - 1));
+            object oldBg = AcApp.GetSystemVariable("BACKGROUNDPLOT");
+            string oldLayout = LayoutManager.Current.CurrentLayout;
+            AcApp.SetSystemVariable("BACKGROUNDPLOT", 0);
+            bool plot = false;
+            try
+            {
+                while (true)
+                {
+                    PreviewEndPlotStatus st;
+                    using (doc.LockDocument())
+                    using (var tr = doc.Database.TransactionManager.StartTransaction())
+                    {
+                        var pi = MakeInfo(doc, tr, use[k], s);
+                        int flags = (int)PreviewEngineFlags.Plot;
+                        if (k > 0) flags |= (int)PreviewEngineFlags.PreviousSheet;
+                        if (k < use.Count - 1) flags |= (int)PreviewEngineFlags.NextSheet;
+                        using (var pe = PlotFactory.CreatePreviewEngine(flags))
+                        using (var ppd = new PlotProgressDialog(true, 1, false))
+                        {
+                            ppd.set_PlotMsgString(PlotMessageIndex.DialogTitle, $"VXT - Xem trước tờ {k + 1}/{use.Count}");
+                            ppd.LowerPlotProgressRange = 0; ppd.UpperPlotProgressRange = 100; ppd.PlotProgressPos = 0;
+                            ppd.OnBeginPlot();
+                            ppd.IsVisible = false;
+                            pe.BeginPlot(ppd, null);
+                            pe.BeginDocument(pi, doc.Name, null, 1, false, "");
+                            ppd.OnBeginSheet();
+                            pe.BeginPage(new PlotPageInfo(), pi, true, null);
+                            pe.BeginGenerateGraphics(null);
+                            pe.EndGenerateGraphics(null);
+                            var pepi = new PreviewEndPlotInfo();
+                            pe.EndPage(pepi);
+                            st = pepi.Status;
+                            ppd.OnEndSheet();
+                            pe.EndDocument(null);
+                            ppd.PlotProgressPos = 100;
+                            ppd.OnEndPlot();
+                            pe.EndPlot(null);
+                        }
+                        tr.Commit();
+                    }
+                    if (st == PreviewEndPlotStatus.Next && k < use.Count - 1) k++;
+                    else if (st == PreviewEndPlotStatus.Previous && k > 0) k--;
+                    else { plot = st == PreviewEndPlotStatus.Plot; break; }
+                }
+            }
+            catch (Exception ex) { error = ex.Message; }
+            finally
+            {
+                AcApp.SetSystemVariable("BACKGROUNDPLOT", oldBg);
+                try
+                {
+                    using (doc.LockDocument())
+                        if (!LayoutManager.Current.CurrentLayout.Equals(oldLayout, StringComparison.OrdinalIgnoreCase))
+                            LayoutManager.Current.CurrentLayout = oldLayout;
+                }
+                catch { }
+            }
+            return plot;
+        }
+
         /// <summary>In các bản vẽ theo thứ tự danh sách. Trả về thông báo.</summary>
         public static string Plot(Document doc, List<SheetItem> items, InSettings s)
         {
-            var use = items.Where(i => i.Use).ToList();
+            // bỏ các khung đã bị xoá khỏi bản vẽ sau khi chọn
+            var use = items.Where(i => i.Use && (i.FrameId.IsNull || (i.FrameId.IsValid && !i.FrameId.IsErased))).ToList();
             if (use.Count == 0) return "Không có bản vẽ nào được chọn.";
             bool byGroup = s.ToFile && s.ByGroup;
             // nhóm: gom các tờ cùng nhóm liền nhau (giữ thứ tự xuất hiện của nhóm và thứ tự tờ trong nhóm)
@@ -116,40 +265,7 @@ namespace VXT.GopCAD.DanhSo
                     {
                         if (ppd.IsPlotCancelled) break;
                         var it = use[i];
-                        var btr = (BlockTableRecord)tr.GetObject(it.SpaceId, OpenMode.ForRead);
-                        var layout = (Layout)tr.GetObject(btr.LayoutId, OpenMode.ForRead);
-                        // PlotEngine chỉ in được layout đang hiện hành (tránh lỗi eLayoutNotCurrent)
-                        var lm = LayoutManager.Current;
-                        if (!lm.CurrentLayout.Equals(layout.LayoutName, StringComparison.OrdinalIgnoreCase))
-                            lm.CurrentLayout = layout.LayoutName;
-                        var pi = new PlotInfo { Layout = btr.LayoutId };
-                        var ps = new PlotSettings(layout.ModelType);
-                        ps.CopyFrom(layout);
-                        var psv = PlotSettingsValidator.Current;
-                        psv.SetPlotConfigurationName(ps, s.Device, null);
-                        psv.RefreshLists(ps);
-                        if (s.Media != "") try { psv.SetCanonicalMediaName(ps, s.Media); } catch { }
-                        if (!it.IsLayout)
-                        {
-                            psv.SetPlotWindowArea(ps, new Extents2d(it.Min.X, it.Min.Y, it.Max.X, it.Max.Y));
-                            psv.SetPlotType(ps, Autodesk.AutoCAD.DatabaseServices.PlotType.Window);
-                            psv.SetUseStandardScale(ps, true);
-                            psv.SetStdScaleType(ps, StdScaleType.ScaleToFit);
-                            psv.SetPlotCentered(ps, true);
-                            // xoay giấy theo hướng khung
-                            psv.SetPlotRotation(ps, PlotRotation.Degrees000);
-                            var paper = ps.PlotPaperSize;
-                            bool paperLand = paper.X >= paper.Y, frameLand = it.W >= it.H;
-                            if (paperLand != frameLand) psv.SetPlotRotation(ps, PlotRotation.Degrees090);
-                        }
-                        else
-                        {
-                            psv.SetPlotType(ps, Autodesk.AutoCAD.DatabaseServices.PlotType.Layout);
-                        }
-                        if (s.StyleSheet != "") try { psv.SetCurrentStyleSheet(ps, s.StyleSheet); } catch { }
-                        pi.OverrideSettings = ps;
-                        var piv = new PlotInfoValidator { MediaMatchingPolicy = MatchingPolicy.MatchEnabled };
-                        piv.Validate(pi);
+                        var pi = MakeInfo(doc, tr, it, s);
 
                         // mỗi "khoá" là 1 file: cả bộ (gộp) / 1 tờ (lẻ) / 1 nhóm
                         bool firstOfDoc = i == 0 || Key(i) != Key(i - 1);
@@ -332,9 +448,13 @@ namespace VXT.GopCAD.DanhSo
             Btn("✖ Bỏ dòng", 76, (s, e) => RemoveRow());
             lbCount.SetBounds(bx + 6, 552, 120, 20); lbCount.Anchor = AnchorStyles.Bottom | AnchorStyles.Left; Controls.Add(lbCount);
 
+            var btnPrev = new Button { Text = "👁 XEM TRƯỚC", Bounds = new Rectangle(668, 580, 116, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
             var btnGo = new Button { Text = "BẮT ĐẦU IN", Bounds = new Rectangle(790, 580, 112, 30), Font = new Font(Font, FontStyle.Bold), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
-            var btnClose = new Button { Text = "Đóng", Bounds = new Rectangle(908, 580, 84, 30), DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
-            Controls.AddRange(new Control[] { btnGo, btnClose });
+            var btnClose = new Button { Text = "Đóng", Bounds = new Rectangle(908, 580, 84, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            btnPrev.Click += (s, e) => PreviewSheets();
+            btnClose.Click += (s, e) => Close();
+            new ToolTip().SetToolTip(btnPrev, "Xem trước bản in (bắt đầu từ tờ đang chọn), có nút tờ trước / tờ sau; bấm In trong cửa sổ xem trước để in luôn");
+            Controls.AddRange(new Control[] { btnPrev, btnGo, btnClose });
             CancelButton = btnClose;
             grid.Height = 532;
 
@@ -437,11 +557,12 @@ namespace VXT.GopCAD.DanhSo
         }
 
         /// <summary>Ẩn hộp thoại để người dùng pick khung trên bản vẽ (0: từng block, 1: mọi block cùng tên, 2: vùng 2 góc).</summary>
-        private void Pick(int mode)
+        private void Pick(int mode) => InCmd(() => PickCore(mode));
+
+        private void PickCore(int mode)
         {
             var ed = doc.Editor;
             var add = new List<SheetItem>();
-            using (var ui = ed.StartUserInteraction(this))
             {
                 try
                 {
@@ -504,7 +625,6 @@ namespace VXT.GopCAD.DanhSo
                     }
                 }
                 catch (Exception ex) { ed.WriteMessage("\nVXTINPDF: " + ex.Message); }
-                ui.End();
             }
             // số / tên bản vẽ lấy theo thiết lập đánh số (thuộc tính hoặc text liên kết)
             var blocks = add.Where(i => !i.FrameId.IsNull).ToList();
@@ -519,7 +639,35 @@ namespace VXT.GopCAD.DanhSo
             loading = true; rbPick.Checked = true; loading = false;
             Items = picked;
             Fill();
-            Activate();
+        }
+
+        /// <summary>
+        /// Hộp thoại không chặn (modeless): vẫn thao tác được trên AutoCAD khi đang mở.
+        /// Các việc cần lệnh AutoCAD (pick, xem trước, in) chạy trong ngữ cảnh lệnh, ẩn hộp thoại trong lúc chạy.
+        /// </summary>
+        private void InCmd(Action a)
+        {
+            if (AcApp.DocumentManager.MdiActiveDocument != doc)
+            {
+                MessageBox.Show(this, "Hãy chuyển về bản vẽ \"" + Path.GetFileName(doc.Name) + "\" rồi thử lại.", "VXT");
+                return;
+            }
+            Hide();
+            try
+            {
+                AcApp.DocumentManager.ExecuteInCommandContextAsync(_ =>
+                {
+                    try { a(); }
+                    catch (Exception ex) { AcApp.ShowAlertDialog("VXT: " + ex.Message); }
+                    finally { try { Show(); Activate(); } catch { } }
+                    return System.Threading.Tasks.Task.CompletedTask;
+                }, null);
+            }
+            catch (Exception ex)
+            {
+                Show();
+                MessageBox.Show(this, "Hãy kết thúc lệnh AutoCAD đang chạy (bấm Esc) rồi thử lại.\n" + ex.Message, "VXT");
+            }
         }
 
         private SheetItem FromBlock(ObjectId id)
@@ -602,10 +750,11 @@ namespace VXT.GopCAD.DanhSo
 
         private static string SafeDir(string d) => !string.IsNullOrEmpty(d) && Directory.Exists(d) ? d : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 
-        private void Go()
+        /// <summary>Đọc thiết lập từ hộp thoại; false nếu chưa đủ.</summary>
+        private bool ReadSettings(bool forPlot)
         {
-            if (Items.Count(i => i.Use) == 0) { MessageBox.Show(this, "Chưa chọn bản vẽ nào để in.", "VXT"); return; }
-            if (cbDevice.SelectedItem == null) { MessageBox.Show(this, "Chưa chọn máy in.", "VXT"); return; }
+            if (Items.Count(i => i.Use) == 0) { MessageBox.Show(this, "Chưa chọn bản vẽ nào để in.", "VXT"); return false; }
+            if (cbDevice.SelectedItem == null) { MessageBox.Show(this, "Chưa chọn máy in.", "VXT"); return false; }
             S.Device = (string)cbDevice.SelectedItem;
             S.Media = cbMedia.SelectedIndex >= 0 ? media[cbMedia.SelectedIndex].Key : "";
             S.StyleSheet = cbCtb.SelectedIndex > 0 ? (string)cbCtb.SelectedItem : "";
@@ -613,7 +762,7 @@ namespace VXT.GopCAD.DanhSo
             S.Merge = rbMerge.Checked;
             S.ByGroup = rbGroup.Checked;
             S.OutPath = tbOut.Text.Trim();
-            if (S.ToFile)
+            if (S.ToFile && forPlot)
             {
                 try
                 {
@@ -622,14 +771,47 @@ namespace VXT.GopCAD.DanhSo
                         if (!S.OutPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) S.OutPath += ".pdf";
                         Directory.CreateDirectory(Path.GetDirectoryName(S.OutPath));
                         if (File.Exists(S.OutPath) &&
-                            MessageBox.Show(this, "File PDF đã có, ghi đè?", "VXT", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                            MessageBox.Show(this, "File PDF đã có, ghi đè?", "VXT", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
                     }
                     else Directory.CreateDirectory(S.OutPath);
                 }
-                catch (Exception ex) { MessageBox.Show(this, "Đường dẫn không hợp lệ: " + ex.Message, "VXT"); return; }
+                catch (Exception ex) { MessageBox.Show(this, "Đường dẫn không hợp lệ: " + ex.Message, "VXT"); return false; }
             }
-            DialogResult = DialogResult.OK;
-            Close();
+            return true;
+        }
+
+        private void Go()
+        {
+            if (!ReadSettings(true)) return;
+            InCmd(() => DoPlot());
+        }
+
+        private void DoPlot()
+        {
+            string msg;
+            try { msg = InEngine.Plot(doc, Items, S); }
+            catch (Exception ex) { msg = "Lỗi khi in: " + ex.Message; }
+            doc.Editor.WriteMessage("\n" + msg);
+            AcApp.ShowAlertDialog(msg);
+        }
+
+        /// <summary>Xem trước: bắt đầu từ tờ đang chọn; bấm In trong cửa sổ xem trước thì in luôn cả danh sách.</summary>
+        private void PreviewSheets()
+        {
+            if (!ReadSettings(false)) return;
+            var use = Items.Where(i => i.Use).ToList();
+            int row = grid.CurrentCell?.RowIndex ?? 0;
+            int start = row >= 0 && row < Items.Count && Items[row].Use ? use.IndexOf(Items[row]) : 0;
+            InCmd(() =>
+            {
+                bool plot = InEngine.Preview(doc, Items, S, Math.Max(0, start), out var err);
+                if (err != null) AcApp.ShowAlertDialog("Xem trước: " + err);
+                else if (plot)
+                {
+                    Show();
+                    if (ReadSettings(true)) DoPlot();
+                }
+            });
         }
     }
 }

@@ -30,7 +30,7 @@ namespace VXT.Setup
 
         public SetupForm()
         {
-            Text = "Cài đặt VXT Gộp CAD 1.3.0";
+            Text = "Cài đặt VXT Gộp CAD 1.4.0";
             Font = new Font("Segoe UI", 9.5f);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;

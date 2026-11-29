@@ -75,17 +75,20 @@ namespace VXT.GopCAD
         {
             var doc = AcApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
-            DS.InPdfForm f;
-            try { f = new DS.InPdfForm(doc); }
+            // hộp thoại không chặn: vẫn vẽ / sửa trên AutoCAD khi cửa sổ in đang mở
+            if (pdfForm != null && !pdfForm.IsDisposed)
+            {
+                if (pdfForm.Tag == doc) { pdfForm.Show(); pdfForm.Activate(); return; }
+                pdfForm.Close();
+            }
+            try { pdfForm = new DS.InPdfForm(doc) { Tag = doc }; }
             catch (System.Exception ex) { doc.Editor.WriteMessage("\nVXTINPDF: " + ex.Message); return; }
-            using (f)
-                if (AcApp.ShowModalDialog(f) != System.Windows.Forms.DialogResult.OK) return;
-            string msg;
-            try { msg = DS.InEngine.Plot(doc, f.Items, f.S); }
-            catch (System.Exception ex) { msg = "Lỗi khi in: " + ex.Message; }
-            doc.Editor.WriteMessage("\n" + msg);
-            AcApp.ShowAlertDialog(msg);
+            var f = pdfForm;
+            doc.BeginDocumentClose += (s, e) => { try { if (!f.IsDisposed) f.Close(); } catch { } };
+            AcApp.ShowModelessDialog(null, pdfForm, false);
         }
+
+        private static DS.InPdfForm pdfForm;
 
         internal static string Catalog(Document doc, System.Collections.Generic.List<DS.SheetItem> items, DS.DanhSoSettings s)
         {

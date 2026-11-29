@@ -11,7 +11,7 @@
     <AssemblyName>VXT.GopCAD</AssemblyName>
     <RootNamespace>VXT.GopCAD</RootNamespace>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <Authors>Vũ Xuân Tuyến</Authors>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AcadDir Condition="'$(AcadDir)'==''">C:\Program Files\Autodesk\AutoCAD 2024\</AcadDir>

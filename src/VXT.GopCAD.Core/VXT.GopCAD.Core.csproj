@@ -22,7 +22,7 @@
     <OutputPath>..\..\bin\AutoCAD2025\</OutputPath>
   </PropertyGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
-    <PackageReference Include="AutoCAD.NET.Core" Version="25.0.1" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="AutoCAD.NET" Version="25.0.1" PrivateAssets="all" ExcludeAssets="runtime" />
   </ItemGroup>
 
   <PropertyGroup>

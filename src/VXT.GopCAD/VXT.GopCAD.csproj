@@ -19,9 +19,11 @@
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
     <OutputPath>..\..\bin\AutoCAD\</OutputPath>
+    <IntermediateOutputPath>obj\$(Configuration)\net48\</IntermediateOutputPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
     <OutputPath>..\..\bin\AutoCAD2025\</OutputPath>
+    <IntermediateOutputPath>obj\$(Configuration)\net8\</IntermediateOutputPath>
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 

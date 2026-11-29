@@ -25,6 +25,7 @@ namespace VXT.GopCAD.DanhSo
         public bool Merge = true;            // gộp 1 file PDF nhiều trang
         public string OutPath = "";          // file PDF (gộp) hoặc thư mục (file lẻ)
         public bool ToFile = true;
+        public bool ByGroup;                 // mỗi nhóm bản vẽ 1 file PDF (tên file = tên nhóm)
     }
 
     /// <summary>In / xuất PDF hàng loạt theo thứ tự số bản vẽ. Chỉ in ra máy in hoặc file trên máy, không gửi dữ liệu đi đâu.</summary>
@@ -68,6 +69,8 @@ namespace VXT.GopCAD.DanhSo
             return s.Length > 120 ? s.Substring(0, 120) : s;
         }
 
+        public static string GroupOf(SheetItem it) => string.IsNullOrWhiteSpace(it.Group) ? "Chưa nhóm" : it.Group.Trim();
+
         public static string FileNameOf(SheetItem it, int i) =>
             SafeName((it.Number != "" ? it.Number : (i + 1).ToString("00")) + (it.Name != "" ? " - " + it.Name : "")) + ".pdf";
 
@@ -76,6 +79,11 @@ namespace VXT.GopCAD.DanhSo
         {
             var use = items.Where(i => i.Use).ToList();
             if (use.Count == 0) return "Không có bản vẽ nào được chọn.";
+            bool byGroup = s.ToFile && s.ByGroup;
+            // nhóm: gom các tờ cùng nhóm liền nhau (giữ thứ tự xuất hiện của nhóm và thứ tự tờ trong nhóm)
+            if (byGroup) use = use.GroupBy(GroupOf).SelectMany(g => g).ToList();
+            string Key(int k) => !s.ToFile || (s.Merge && !byGroup) ? "*" : byGroup ? GroupOf(use[k]) : "#" + k;
+            var groupFiles = new List<string>();
             if (PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting)
                 return "AutoCAD đang in việc khác, hãy thử lại sau.";
             var db = doc.Database;
@@ -143,21 +151,17 @@ namespace VXT.GopCAD.DanhSo
                         var piv = new PlotInfoValidator { MediaMatchingPolicy = MatchingPolicy.MatchEnabled };
                         piv.Validate(pi);
 
-                        bool last = i == use.Count - 1;
-                        if (s.Merge || !s.ToFile)
+                        // mỗi "khoá" là 1 file: cả bộ (gộp) / 1 tờ (lẻ) / 1 nhóm
+                        bool firstOfDoc = i == 0 || Key(i) != Key(i - 1);
+                        bool last = i == use.Count - 1 || Key(i) != Key(i + 1);
+                        if (firstOfDoc)
                         {
-                            if (!docOpen)
-                            {
-                                pe.BeginDocument(pi, doc.Name, null, 1, s.ToFile, s.ToFile ? s.OutPath : null);
-                                docOpen = true;
-                                if (s.ToFile) files.Add(s.OutPath);
-                            }
-                        }
-                        else
-                        {
-                            string f = Path.Combine(s.OutPath, FileNameOf(it, i));
-                            pe.BeginDocument(pi, doc.Name, null, 1, true, f);
-                            files.Add(f);
+                            string f = !s.ToFile ? null
+                                : byGroup ? Path.Combine(s.OutPath, SafeName(GroupOf(it)) + ".pdf")
+                                : s.Merge ? s.OutPath : Path.Combine(s.OutPath, FileNameOf(it, i));
+                            pe.BeginDocument(pi, doc.Name, null, 1, s.ToFile, f);
+                            docOpen = true;
+                            if (f != null) { files.Add(f); if (byGroup) groupFiles.Add($"{GroupOf(it)} → {Path.GetFileName(f)}"); }
                         }
 
                         ppd.StatusMsgString = $"Đang in {i + 1}/{use.Count}: {it.Number} {it.Name}";
@@ -166,7 +170,7 @@ namespace VXT.GopCAD.DanhSo
                         ppd.UpperSheetProgressRange = 100;
                         ppd.SheetProgressPos = 0;
                         var ppi = new PlotPageInfo();
-                        pe.BeginPage(ppi, pi, (s.Merge || !s.ToFile) ? last : true, null);
+                        pe.BeginPage(ppi, pi, last, null);
                         pe.BeginGenerateGraphics(null);
                         ppd.SheetProgressPos = 50;
                         pe.EndGenerateGraphics(null);
@@ -176,8 +180,7 @@ namespace VXT.GopCAD.DanhSo
                         ppd.PlotProgressPos = (int)(100.0 * (i + 1) / use.Count);
                         done++;
 
-                        if (!(s.Merge || !s.ToFile)) pe.EndDocument(null);
-                        else if (last) { pe.EndDocument(null); docOpen = false; }
+                        if (last) { pe.EndDocument(null); docOpen = false; }
                     }
                     if (docOpen) pe.EndDocument(null);   // trường hợp dừng giữa chừng
                     ppd.PlotProgressPos = 100;
@@ -198,7 +201,8 @@ namespace VXT.GopCAD.DanhSo
                 catch { }
             }
             string msg = $"Đã in {done}/{use.Count} bản vẽ theo thứ tự ({use[0].Number} … {use[use.Count - 1].Number}).";
-            if (s.ToFile) msg += s.Merge ? "\nFile PDF: " + s.OutPath : $"\n{files.Count} file PDF trong thư mục: " + s.OutPath;
+            if (byGroup) msg += $"\n{files.Count} file PDF theo nhóm trong thư mục: " + s.OutPath + "\n" + string.Join("\n", groupFiles);
+            else if (s.ToFile) msg += s.Merge ? "\nFile PDF: " + s.OutPath : $"\n{files.Count} file PDF trong thư mục: " + s.OutPath;
             else msg += "\nĐã gửi tới máy in: " + s.Device;
             return msg;
         }
@@ -218,7 +222,8 @@ namespace VXT.GopCAD.DanhSo
         private readonly List<SheetItem> picked = new List<SheetItem>();   // khung người dùng tự pick
         private readonly TextBox tbPattern = new TextBox(), tbOut = new TextBox();
         private readonly ComboBox cbDevice = new ComboBox(), cbMedia = new ComboBox(), cbCtb = new ComboBox(), cbSort = new ComboBox();
-        private readonly RadioButton rbMerge = new RadioButton(), rbSplit = new RadioButton();
+        private readonly RadioButton rbMerge = new RadioButton(), rbSplit = new RadioButton(), rbGroup = new RadioButton();
+        private readonly TextBox tbGroup = new TextBox();
         private readonly DataGridView grid = new DataGridView();
         private readonly Label lbCount = new Label();
         private bool loading;
@@ -233,7 +238,7 @@ namespace VXT.GopCAD.DanhSo
             ClientSize = new Size(1000, 620);
             MinimumSize = new Size(860, 560);
 
-            var left = new Panel { Bounds = new Rectangle(8, 8, 380, 604), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left };
+            var left = new Panel { AutoScroll = true, Bounds = new Rectangle(8, 8, 380, 604), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left };
             Controls.Add(left);
             int y = 0;
             rbFrame.Text = "Khung theo tên block"; rbFrame.SetBounds(4, y, 150, 22);
@@ -269,14 +274,15 @@ namespace VXT.GopCAD.DanhSo
             });
             y += 40;
 
-            var gO = new GroupBox { Text = "Kết quả (máy in PDF)", Bounds = new Rectangle(0, y, 376, 112) };
+            var gO = new GroupBox { Text = "Kết quả (máy in PDF)", Bounds = new Rectangle(0, y, 376, 136) };
             rbMerge.Text = "Gộp 1 file PDF nhiều trang theo thứ tự"; rbMerge.SetBounds(10, 22, 350, 22); rbMerge.Checked = true;
             rbSplit.Text = "Mỗi bản vẽ 1 file (đặt tên \"Số - Tên.pdf\")"; rbSplit.SetBounds(10, 46, 350, 22);
-            tbOut.SetBounds(10, 76, 284, 23);
-            var btnOut = new Button { Text = "...", Bounds = new Rectangle(300, 75, 66, 25) };
-            gO.Controls.AddRange(new Control[] { rbMerge, rbSplit, tbOut, btnOut });
+            rbGroup.Text = "Mỗi NHÓM bản vẽ 1 file (tên file = tên nhóm)"; rbGroup.SetBounds(10, 70, 350, 22);
+            tbOut.SetBounds(10, 100, 284, 23);
+            var btnOut = new Button { Text = "...", Bounds = new Rectangle(300, 99, 66, 25) };
+            gO.Controls.AddRange(new Control[] { rbMerge, rbSplit, rbGroup, tbOut, btnOut });
             left.Controls.Add(gO);
-            y += 118;
+            y += 142;
             left.Controls.Add(new Label
             {
                 Text = "Chỉ in ra máy in / file trên máy này, không gửi dữ liệu đi đâu.",
@@ -285,12 +291,22 @@ namespace VXT.GopCAD.DanhSo
             y += 24;
 
             // ---- tự pick khung tên theo ý muốn
-            var gK = new GroupBox { Text = "Tự chọn khung để in (pick trên bản vẽ)", Bounds = new Rectangle(0, y, 376, 150) };
+            var gK = new GroupBox { Text = "Tự chọn khung để in (pick trên bản vẽ)", Bounds = new Rectangle(0, y, 376, 214) };
             var bPick = new Button { Text = "➕ Pick từng khung tên (block)", Bounds = new Rectangle(10, 22, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
             var bSame = new Button { Text = "➕ Pick 1 khung mẫu → lấy mọi khung cùng tên", Bounds = new Rectangle(10, 54, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
             var bWin = new Button { Text = "➕ Chọn vùng 2 góc (khung không phải block)", Bounds = new Rectangle(10, 86, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
             gK.Controls.AddRange(new Control[] { bPick, bSame, bWin });
             gK.Controls.Add(new Label { Text = "Pick từng cái: in đúng thứ tự pick. Quét vùng: xếp theo hàng.", Bounds = new Rectangle(10, 120, 356, 20), ForeColor = Color.DimGray });
+            // nhóm bản vẽ: khung pick vào nhóm đang chọn; mỗi nhóm xuất 1 file PDF trong cùng 1 lần in
+            gK.Controls.Add(new Label { Text = "Nhóm đang pick:", Bounds = new Rectangle(10, 147, 100, 20) });
+            tbGroup.SetBounds(112, 144, 150, 23); tbGroup.Text = "Nhóm 1";
+            var bNew = new Button { Text = "Nhóm mới", Bounds = new Rectangle(268, 143, 98, 25) };
+            var bSet = new Button { Text = "Gán nhóm cho dòng đang chọn", Bounds = new Rectangle(10, 176, 210, 26) };
+            var bSortG = new Button { Text = "Xếp theo nhóm", Bounds = new Rectangle(226, 176, 140, 26) };
+            gK.Controls.AddRange(new Control[] { tbGroup, bNew, bSet, bSortG });
+            bNew.Click += (s, e) => NewGroup();
+            bSet.Click += (s, e) => SetGroup();
+            bSortG.Click += (s, e) => { Items = Items.GroupBy(InEngine.GroupOf).SelectMany(g => g).ToList(); if (rbPick.Checked) { picked.Clear(); picked.AddRange(Items); Items = picked; } Fill(); };
             left.Controls.Add(gK);
             bPick.Click += (s, e) => Pick(0);
             bSame.Click += (s, e) => Pick(1);
@@ -304,6 +320,7 @@ namespace VXT.GopCAD.DanhSo
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Trang", Width = 50, ReadOnly = true });
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Số bản vẽ", Width = 90, ReadOnly = true });
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Tên bản vẽ", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Nhóm (sửa được)", Width = 120 });
             Controls.Add(grid);
 
             int bx = 396;
@@ -348,18 +365,24 @@ namespace VXT.GopCAD.DanhSo
             cbSort.SelectedIndexChanged += (s, e) => { if (!loading) LoadItems(); };
             btnFind.Click += (s, e) => LoadItems();
             rbSplit.CheckedChanged += (s, e) => FixOut();
+            rbGroup.CheckedChanged += (s, e) => FixOut();
             btnOut.Click += (s, e) => ChooseOut();
             btnGo.Click += (s, e) => Go();
             grid.CurrentCellDirtyStateChanged += (s, e) => { if (grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
             grid.CellValueChanged += (s, e) =>
             {
-                if (loading || e.RowIndex < 0 || e.ColumnIndex != 0) return;
+                if (loading || e.RowIndex < 0) return;
+                if (e.ColumnIndex == 4) { Items[e.RowIndex].Group = Convert.ToString(grid.Rows[e.RowIndex].Cells[4].Value ?? "").Trim(); return; }
+                if (e.ColumnIndex != 0) return;
                 Items[e.RowIndex].Use = (bool)(grid.Rows[e.RowIndex].Cells[0].Value ?? false);
                 BeginInvoke((Action)Fill);
             };
 
             LoadMedia();
             LoadItems();
+            // nới cao hộp thoại cho nhóm "Tự chọn khung" + nhóm bản vẽ (các điều khiển neo theo mép tự giãn theo)
+            MinimumSize = new Size(860, 720);
+            ClientSize = new Size(1000, 700);
         }
 
         private void LoadMedia()
@@ -373,7 +396,7 @@ namespace VXT.GopCAD.DanhSo
             if (k < 0) k = media.FindIndex(m => Regex.IsMatch(m.Value, @"\bA3\b", RegexOptions.IgnoreCase));
             cbMedia.SelectedIndex = k >= 0 ? k : (cbMedia.Items.Count > 0 ? 0 : -1);
             bool pdf = InEngine.IsPdf((string)cbDevice.SelectedItem);
-            rbMerge.Enabled = rbSplit.Enabled = tbOut.Enabled = pdf;
+            rbMerge.Enabled = rbSplit.Enabled = rbGroup.Enabled = tbOut.Enabled = pdf;
         }
 
         private void LoadItems()
@@ -408,7 +431,7 @@ namespace VXT.GopCAD.DanhSo
             loading = true;
             grid.Rows.Clear();
             int p = 0;
-            foreach (var it in Items) grid.Rows.Add(it.Use, it.Use ? (++p).ToString() : "", it.Number, it.Name);
+            foreach (var it in Items) grid.Rows.Add(it.Use, it.Use ? (++p).ToString() : "", it.Number, it.Name, it.Group);
             lbCount.Text = $"{Items.Count(i => i.Use)}/{Items.Count} bản vẽ";
             loading = false;
         }
@@ -490,6 +513,7 @@ namespace VXT.GopCAD.DanhSo
             {
                 if (picked.Any(x => !x.FrameId.IsNull && x.FrameId == it.FrameId)) continue;
                 if (it.Name == "" && it.Number == "") it.Name = it.Info;
+                it.Group = tbGroup.Text.Trim();
                 picked.Add(it);
             }
             loading = true; rbPick.Checked = true; loading = false;
@@ -518,6 +542,27 @@ namespace VXT.GopCAD.DanhSo
             }
         }
 
+        private void NewGroup()
+        {
+            var used = new HashSet<string>(Items.Select(InEngine.GroupOf), StringComparer.OrdinalIgnoreCase);
+            used.Add(tbGroup.Text.Trim());
+            int k = 1;
+            while (used.Contains("Nhóm " + k)) k++;
+            tbGroup.Text = "Nhóm " + k;
+            tbGroup.Focus(); tbGroup.SelectAll();
+            if (!rbGroup.Checked && rbGroup.Enabled) rbGroup.Checked = true;
+        }
+
+        private void SetGroup()
+        {
+            string g = tbGroup.Text.Trim();
+            var rows = grid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Index).ToList();
+            if (rows.Count == 0 && grid.CurrentCell != null) rows.Add(grid.CurrentCell.RowIndex);
+            foreach (var i in rows) if (i >= 0 && i < Items.Count) Items[i].Group = g;
+            if (rows.Count > 0 && !rbGroup.Checked && rbGroup.Enabled) rbGroup.Checked = true;
+            Fill();
+        }
+
         private void RemoveRow()
         {
             int i = grid.CurrentCell?.RowIndex ?? -1;
@@ -540,7 +585,7 @@ namespace VXT.GopCAD.DanhSo
         private void FixOut()
         {
             string t = tbOut.Text.Trim();
-            if (rbSplit.Checked && t.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) tbOut.Text = Path.GetDirectoryName(t);
+            if ((rbSplit.Checked || rbGroup.Checked) && t.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) tbOut.Text = Path.GetDirectoryName(t);
             else if (rbMerge.Checked && !t.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
                 tbOut.Text = Path.Combine(t, Path.GetFileNameWithoutExtension(doc.Name) + ".pdf");
         }
@@ -566,6 +611,7 @@ namespace VXT.GopCAD.DanhSo
             S.StyleSheet = cbCtb.SelectedIndex > 0 ? (string)cbCtb.SelectedItem : "";
             S.ToFile = InEngine.IsPdf(S.Device);
             S.Merge = rbMerge.Checked;
+            S.ByGroup = rbGroup.Checked;
             S.OutPath = tbOut.Text.Trim();
             if (S.ToFile)
             {

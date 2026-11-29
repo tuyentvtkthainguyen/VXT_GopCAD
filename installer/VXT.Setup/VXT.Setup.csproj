@@ -5,9 +5,9 @@
     <TargetFramework>net48</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>VXT_GopCAD_Setup_1.1.0</AssemblyName>
+    <AssemblyName>VXT_GopCAD_Setup_1.2.0</AssemblyName>
     <RootNamespace>VXT.Setup</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>VXT Gop CAD</Product>
     <Company>VXT - Vu Xuan Tuyen</Company>
     <Description>Cai dat VXT Gop CAD cho AutoCAD 2024 va Revit 2025</Description>

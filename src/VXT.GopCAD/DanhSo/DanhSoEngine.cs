@@ -26,6 +26,7 @@ namespace VXT.GopCAD.DanhSo
         public string Name = "";
         public bool NameEdited;
         public string Info = "";          // mô tả hiển thị (tên block / layout)
+        public string Group = "";         // nhóm xuất PDF (mỗi nhóm 1 file)
 
         public double W => Max.X - Min.X;
         public double H => Max.Y - Min.Y;

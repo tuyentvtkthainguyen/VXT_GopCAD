@@ -3,16 +3,30 @@
                     AutodeskProduct="AutoCAD"
                     ProductType="Application"
                     Name="VXT Gop CAD"
-                    AppVersion="1.2.0"
+                    AppVersion="1.3.0"
                     Description="Gop nhieu file DWG thanh 1 file - VXT"
                     Author="Vu Xuan Tuyen"
                     ProductCode="{5C7301B7-C22F-4CC1-82A6-9B1CFBCAFE19}"
                     UpgradeCode="{C919DDE7-C555-4A2B-9AA5-D5201BA1A99E}">
   <CompanyDetails Name="VXT" />
   <Components>
-    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.3" SeriesMax="R24.3" />
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.0" SeriesMax="R24.3" />
     <ComponentEntry AppName="VXT.GopCAD"
                     ModuleName="./Contents/VXT.GopCAD.dll"
+                    AppDescription="Gop nhieu file DWG thanh 1 file"
+                    LoadOnAutoCADStartup="True"
+                    AppType=".Net">
+      <Commands GroupName="VXT">
+        <Command Global="VXTGOP" Local="VXTGOP" />
+        <Command Global="VXTDANHSO" Local="VXTDANHSO" />
+        <Command Global="VXTINPDF" Local="VXTINPDF" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+  <Components>
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R25.0" SeriesMax="R25.1" />
+    <ComponentEntry AppName="VXT.GopCAD"
+                    ModuleName="./Contents/net8/VXT.GopCAD.dll"
                     AppDescription="Gop nhieu file DWG thanh 1 file"
                     LoadOnAutoCADStartup="True"
                     AppType=".Net">

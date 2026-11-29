@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Build plugin AutoCAD 2024
+      - name: Build plugin AutoCAD 2024 + 2025
         run: dotnet build src\VXT.GopCAD\VXT.GopCAD.csproj -c Release -nologo
       - name: Build add-in Revit 2025
         run: dotnet build src\VXT.RevitXuatCAD\VXT.RevitXuatCAD.csproj -c Release -nologo

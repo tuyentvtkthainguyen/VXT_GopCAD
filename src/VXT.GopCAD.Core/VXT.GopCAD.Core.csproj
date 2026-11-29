@@ -2,27 +2,37 @@
 
   <!-- Lõi gộp DWG: chỉ tham chiếu acdbmgd + accoremgd để chạy được cả trong AutoCAD Core Console -->
   <PropertyGroup>
-    <TargetFramework>net48</TargetFramework>
+    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <LangVersion>latest</LangVersion>
     <AssemblyName>VXT.GopCAD.Core</AssemblyName>
     <RootNamespace>VXT.GopCAD.Core</RootNamespace>
     <PlatformTarget>x64</PlatformTarget>
     <Version>1.0.0</Version>
     <Authors>Vũ Xuân Tuyến</Authors>
-    <OutputPath>..\..\bin\AutoCAD\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!-- Đổi đường dẫn nếu AutoCAD cài chỗ khác:  dotnet build -p:AcadDir="D:\AutoCAD 2024\" -->
     <AcadDir Condition="'$(AcadDir)'==''">C:\Program Files\Autodesk\AutoCAD 2024\</AcadDir>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+    <OutputPath>..\..\bin\AutoCAD\</OutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
+    <OutputPath>..\..\bin\AutoCAD2025\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
+    <PackageReference Include="AutoCAD.NET.Core" Version="25.0.1" PrivateAssets="all" ExcludeAssets="runtime" />
+  </ItemGroup>
+
   <PropertyGroup>
     <UseAcadNuGet Condition="'$(UseAcadNuGet)' == '' And !Exists('$(AcadDir)acdbmgd.dll')">true</UseAcadNuGet>
     <NoWarn>$(NoWarn);MSB3270;NU1701</NoWarn>
   </PropertyGroup>
-  <ItemGroup Condition="'$(UseAcadNuGet)' == 'true'">
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48' And '$(UseAcadNuGet)' == 'true'">
     <PackageReference Include="AutoCAD.NET.Core" Version="24.3.0" PrivateAssets="all" ExcludeAssets="runtime" />
   </ItemGroup>
-  <ItemGroup Condition="'$(UseAcadNuGet)' != 'true'">
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48' And '$(UseAcadNuGet)' != 'true'">
     <Reference Include="acdbmgd">
       <HintPath>$(AcadDir)acdbmgd.dll</HintPath>
       <Private>false</Private>

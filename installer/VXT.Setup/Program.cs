@@ -30,7 +30,7 @@ namespace VXT.Setup
 
         public SetupForm()
         {
-            Text = "Cài đặt VXT Gộp CAD 1.2.0";
+            Text = "Cài đặt VXT Gộp CAD 1.3.0";
             Font = new Font("Segoe UI", 9.5f);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -49,9 +49,10 @@ namespace VXT.Setup
                 Bounds = new Rectangle(18, 44, 490, 40)
             });
 
-            bool hasAcad = Directory.Exists(@"C:\Program Files\Autodesk\AutoCAD 2024");
+            bool has24 = Directory.Exists(@"C:\Program Files\Autodesk\AutoCAD 2024"), has25 = Directory.Exists(@"C:\Program Files\Autodesk\AutoCAD 2025") || Directory.Exists(@"C:\Program Files\Autodesk\AutoCAD 2026");
+            bool hasAcad = has24 || has25;
             bool hasRevit = Directory.Exists(@"C:\Program Files\Autodesk\Revit 2025");
-            ckAcad.Text = "Plugin AutoCAD 2024 – lệnh VXTGOP" + (hasAcad ? "" : "  (chưa thấy AutoCAD 2024)");
+            ckAcad.Text = "Plugin AutoCAD 2024 / 2025 – lệnh VXTGOP, VXTINPDF" + (hasAcad ? (has25 ? "  (thấy AutoCAD 2025)" : "") : "  (chưa thấy AutoCAD)");
             ckAcad.Bounds = new Rectangle(20, 92, 480, 24);
             ckAcad.Checked = hasAcad || !hasRevit;
             ckRevit.Text = "Add-in Revit 2025 – Xuất sheet ra 1 file CAD" + (hasRevit ? "" : "  (chưa thấy Revit 2025)");
@@ -99,7 +100,9 @@ namespace VXT.Setup
                     Extract("PackageContents.xml", Path.Combine(AcadBundle, "PackageContents.xml"));
                     Extract("VXT.GopCAD.dll", Path.Combine(AcadBundle, @"Contents\VXT.GopCAD.dll"));
                     Extract("VXT.GopCAD.Core.dll", Path.Combine(AcadBundle, @"Contents\VXT.GopCAD.Core.dll"));
-                    Log("[OK] AutoCAD 2024: " + AcadBundle);
+                    Extract("net8.VXT.GopCAD.dll", Path.Combine(AcadBundle, @"Contents\net8\VXT.GopCAD.dll"));
+                    Extract("net8.VXT.GopCAD.Core.dll", Path.Combine(AcadBundle, @"Contents\net8\VXT.GopCAD.Core.dll"));
+                    Log("[OK] AutoCAD 2024 + 2025: " + AcadBundle);
                 }
                 if (ckRevit.Checked)
                 {

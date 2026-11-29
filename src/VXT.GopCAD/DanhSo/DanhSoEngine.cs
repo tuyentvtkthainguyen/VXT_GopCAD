@@ -431,6 +431,59 @@ namespace VXT.GopCAD.DanhSo
             return best;
         }
 
+        /// <summary>
+        /// Đọc TÊN DỰ ÁN của từng tờ: theo thuộc tính khung tên (tag), hoặc theo chữ nằm ở cùng vị trí tương đối (uv)
+        /// trong khung — chữ rời trong không gian chứa khung hoặc chữ nằm trong chính block khung.
+        /// </summary>
+        public static Dictionary<SheetItem, string> ReadProject(Database db, IEnumerable<SheetItem> items, string tag, Point2d? uv)
+        {
+            var res = new Dictionary<SheetItem, string>();
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var cache = new Dictionary<ObjectId, List<TBox>>();
+                foreach (var it in items)
+                {
+                    string v = "";
+                    try
+                    {
+                        if (!string.IsNullOrEmpty(tag))
+                        {
+                            var ar = FindAtt(tr, it, tag, OpenMode.ForRead);
+                            if (ar != null) v = Clean(ar.TextString);
+                        }
+                        if (v == "" && uv.HasValue && it.W > 0 && it.H > 0)
+                        {
+                            var p = it.AtUV(uv.Value);
+                            if (!cache.TryGetValue(it.SpaceId, out var bx)) cache[it.SpaceId] = bx = TextBoxes(tr, it.SpaceId);
+                            var id = TextAt(bx, p);
+                            if (!id.IsNull) v = PlainText((Entity)tr.GetObject(id, OpenMode.ForRead));
+                            // chữ nằm trong chính block khung tên
+                            if (v == "" && !it.FrameId.IsNull && tr.GetObject(it.FrameId, OpenMode.ForRead) is BlockReference br)
+                            {
+                                var def = (BlockTableRecord)tr.GetObject(br.BlockTableRecord, OpenMode.ForRead);
+                                double best = double.MaxValue;
+                                foreach (ObjectId eid in def)
+                                {
+                                    if (eid.ObjectClass.DxfName != "TEXT" && eid.ObjectClass.DxfName != "MTEXT") continue;
+                                    var e = (Entity)tr.GetObject(eid, OpenMode.ForRead);
+                                    if (!TryExtents(e, out var ext)) continue;
+                                    var a = ext.MinPoint.TransformBy(br.BlockTransform); var b = ext.MaxPoint.TransformBy(br.BlockTransform);
+                                    double x0 = Math.Min(a.X, b.X), x1 = Math.Max(a.X, b.X), y0 = Math.Min(a.Y, b.Y), y1 = Math.Max(a.Y, b.Y), mg = 0.15 * (y1 - y0);
+                                    if (p.X < x0 - mg || p.X > x1 + mg || p.Y < y0 - mg || p.Y > y1 + mg) continue;
+                                    double ar2 = (x1 - x0) * (y1 - y0);
+                                    if (ar2 < best) { best = ar2; v = PlainText(e); }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                    res[it] = v;
+                }
+                tr.Commit();
+            }
+            return res;
+        }
+
         /// <summary>Đọc liên kết: khóa "handle|kind" → các entity mang xdata VXT_DSBV.</summary>
         internal static Dictionary<string, List<ObjectId>> LinkMap(Transaction tr, IEnumerable<ObjectId> spaceIds)
         {

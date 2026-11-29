@@ -340,6 +340,9 @@ namespace VXT.GopCAD.DanhSo
         private readonly ComboBox cbDevice = new ComboBox(), cbMedia = new ComboBox(), cbCtb = new ComboBox(), cbSort = new ComboBox();
         private readonly RadioButton rbMerge = new RadioButton(), rbSplit = new RadioButton(), rbGroup = new RadioButton();
         private readonly TextBox tbGroup = new TextBox();
+        // cách đọc tên dự án đã chọn (thuộc tính khung tên hoặc vị trí tương đối trong khung)
+        private string projTag;
+        private Point2d? projUV;
         private readonly DataGridView grid = new DataGridView();
         private readonly Label lbCount = new Label();
         private bool loading;
@@ -407,7 +410,7 @@ namespace VXT.GopCAD.DanhSo
             y += 24;
 
             // ---- tự pick khung tên theo ý muốn
-            var gK = new GroupBox { Text = "Tự chọn khung để in (pick trên bản vẽ)", Bounds = new Rectangle(0, y, 376, 214) };
+            var gK = new GroupBox { Text = "Tự chọn khung để in (pick trên bản vẽ)", Bounds = new Rectangle(0, y, 376, 250) };
             var bPick = new Button { Text = "➕ Pick từng khung tên (block)", Bounds = new Rectangle(10, 22, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
             var bSame = new Button { Text = "➕ Pick 1 khung mẫu → lấy mọi khung cùng tên", Bounds = new Rectangle(10, 54, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
             var bWin = new Button { Text = "➕ Chọn vùng 2 góc (khung không phải block)", Bounds = new Rectangle(10, 86, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
@@ -419,7 +422,10 @@ namespace VXT.GopCAD.DanhSo
             var bNew = new Button { Text = "Nhóm mới", Bounds = new Rectangle(268, 143, 98, 25) };
             var bSet = new Button { Text = "Gán nhóm cho dòng đang chọn", Bounds = new Rectangle(10, 176, 210, 26) };
             var bSortG = new Button { Text = "Xếp theo nhóm", Bounds = new Rectangle(226, 176, 140, 26) };
-            gK.Controls.AddRange(new Control[] { tbGroup, bNew, bSet, bSortG });
+            var bProj = new Button { Text = "🏷 Nhóm theo TÊN DỰ ÁN (pick chữ tên dự án trong 1 khung)", Bounds = new Rectangle(10, 210, 356, 28), TextAlign = ContentAlignment.MiddleLeft };
+            new ToolTip().SetToolTip(bProj, "Pick chữ tên dự án / công trình trong khung tên của 1 tờ (chữ rời hoặc thuộc tính).\nMọi tờ đọc chữ ở cùng vị trí → tự chia nhóm theo tên dự án, mỗi dự án 1 file PDF.");
+            bProj.Click += (s, e) => Pick(3);
+            gK.Controls.AddRange(new Control[] { tbGroup, bNew, bSet, bSortG, bProj });
             bNew.Click += (s, e) => NewGroup();
             bSet.Click += (s, e) => SetGroup();
             bSortG.Click += (s, e) => { Items = Items.GroupBy(InEngine.GroupOf).SelectMany(g => g).ToList(); if (rbPick.Checked) { picked.Clear(); picked.AddRange(Items); Items = picked; } Fill(); };
@@ -599,6 +605,40 @@ namespace VXT.GopCAD.DanhSo
                             add = DanhSoEngine.Sort(add, ds.Order);
                         }
                     }
+                    else if (mode == 3)
+                    {
+                        if (Items.Count == 0) { AcApp.ShowAlertDialog("Hãy chọn các khung cần in trước (tìm theo tên block, Layout hoặc tự pick), rồi mới chia nhóm theo tên dự án."); return; }
+                        var po = new PromptNestedEntityOptions("\nPick chữ TÊN DỰ ÁN trong khung tên của 1 tờ: ");
+                        var r = ed.GetNestedEntity(po);
+                        if (r.Status != PromptStatus.OK) return;
+                        string sample = "";
+                        using (var tr = db.TransactionManager.StartTransaction())
+                        {
+                            var ent = tr.GetObject(r.ObjectId, OpenMode.ForRead) as Entity;
+                            projTag = null; projUV = null;
+                            if (ent is AttributeReference ar) { projTag = ar.Tag; sample = DanhSoEngine.Clean(ar.TextString); }
+                            else if (ent is DBText || ent is MText)
+                            {
+                                sample = DanhSoEngine.PlainText(ent);
+                                var p = r.PickedPoint.TransformBy(ed.CurrentUserCoordinateSystem);
+                                var host = Items.FirstOrDefault(i => p.X >= i.Min.X && p.X <= i.Max.X && p.Y >= i.Min.Y && p.Y <= i.Max.Y && i.W > 0 && i.H > 0);
+                                if (host == null) { tr.Commit(); AcApp.ShowAlertDialog("Chữ vừa pick không nằm trong khung nào của danh sách in."); return; }
+                                projUV = new Point2d((p.X - host.Min.X) / host.W, (p.Y - host.Min.Y) / host.H);
+                            }
+                            else { tr.Commit(); AcApp.ShowAlertDialog("Hãy pick vào chữ (TEXT / MTEXT / thuộc tính) tên dự án."); return; }
+                            tr.Commit();
+                        }
+                        var map = DanhSoEngine.ReadProject(db, Items, projTag, projUV);
+                        foreach (var kv in map) if (kv.Value != "") kv.Key.Group = kv.Value;
+                        Items = Items.GroupBy(InEngine.GroupOf).SelectMany(g => g).ToList();
+                        if (rbPick.Checked) { picked.Clear(); picked.AddRange(Items); Items = picked; }
+                        var sum = Items.GroupBy(InEngine.GroupOf).Select(g => $"• {g.Key}: {g.Count()} tờ").ToList();
+                        if (!rbGroup.Checked && rbGroup.Enabled) rbGroup.Checked = true;
+                        FixOut();
+                        Fill();
+                        AcApp.ShowAlertDialog($"Tên dự án mẫu: {sample}\nĐã chia {sum.Count} nhóm (mỗi nhóm 1 file PDF):\n" + string.Join("\n", sum));
+                        return;
+                    }
                     else
                     {
                         while (true)
@@ -629,11 +669,12 @@ namespace VXT.GopCAD.DanhSo
             // số / tên bản vẽ lấy theo thiết lập đánh số (thuộc tính hoặc text liên kết)
             var blocks = add.Where(i => !i.FrameId.IsNull).ToList();
             if (blocks.Count > 0) try { DanhSoEngine.ReadNumbers(db, blocks, ds); } catch { }
+            var proj = (projTag != null || projUV != null) ? DanhSoEngine.ReadProject(db, add, projTag, projUV) : null;
             foreach (var it in add)
             {
                 if (picked.Any(x => !x.FrameId.IsNull && x.FrameId == it.FrameId)) continue;
                 if (it.Name == "" && it.Number == "") it.Name = it.Info;
-                it.Group = tbGroup.Text.Trim();
+                it.Group = proj != null && proj.TryGetValue(it, out var pj) && pj != "" ? pj : tbGroup.Text.Trim();
                 picked.Add(it);
             }
             loading = true; rbPick.Checked = true; loading = false;

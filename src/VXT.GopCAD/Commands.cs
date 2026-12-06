@@ -90,6 +90,15 @@ namespace VXT.GopCAD
 
         private static DS.InPdfForm pdfForm;
 
+        /// <summary>Lệnh nội bộ: chạy việc in / xem trước mà hộp thoại In PDF vừa đặt.</summary>
+        [CommandMethod("VXT", "VXTINPDF_RUN", CommandFlags.Modal | CommandFlags.NoHistory)]
+        public void RunPdfPending()
+        {
+            var a = DS.InPdfForm.Pending;
+            DS.InPdfForm.Pending = null;
+            a?.Invoke();
+        }
+
         internal static string Catalog(Document doc, System.Collections.Generic.List<DS.SheetItem> items, DS.DanhSoSettings s)
         {
             var db = doc.Database;

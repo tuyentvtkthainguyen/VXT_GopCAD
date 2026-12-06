@@ -241,68 +241,78 @@ namespace VXT.GopCAD.DanhSo
             AcApp.SetSystemVariable("BACKGROUNDPLOT", 0);
             int done = 0;
             var files = new List<string>();
+            // chia thành từng "việc in": mỗi file PDF (gộp / lẻ / nhóm) chạy 1 phiên in riêng → file đóng gọn, mở được ngay
+            var jobs = new List<(string file, List<SheetItem> sheets)>();
+            for (int i = 0; i < use.Count; i++)
+            {
+                bool firstOfDoc = i == 0 || Key(i) != Key(i - 1);
+                if (firstOfDoc)
+                {
+                    var it = use[i];
+                    string f = !s.ToFile ? null
+                        : byGroup ? Path.Combine(s.OutPath, SafeName(GroupOf(it)) + ".pdf")
+                        : s.Merge ? s.OutPath : Path.Combine(s.OutPath, FileNameOf(it, i));
+                    jobs.Add((f, new List<SheetItem>()));
+                    if (byGroup) groupFiles.Add($"{GroupOf(it)} → {Path.GetFileName(f)}");
+                }
+                jobs[jobs.Count - 1].sheets.Add(use[i]);
+            }
+            bool cancelled = false;
             try
             {
-                using (doc.LockDocument())
-                using (var tr = db.TransactionManager.StartTransaction())
-                using (var pe = PlotFactory.CreatePublishEngine())
-                using (var ppd = new PlotProgressDialog(false, use.Count, true))
+                foreach (var job in jobs)
                 {
-                    ppd.set_PlotMsgString(PlotMessageIndex.DialogTitle, "VXT - In hàng loạt");
-                    ppd.set_PlotMsgString(PlotMessageIndex.CancelJobButtonMessage, "Dừng in");
-                    ppd.set_PlotMsgString(PlotMessageIndex.CancelSheetButtonMessage, "Bỏ tờ này");
-                    ppd.set_PlotMsgString(PlotMessageIndex.SheetSetProgressCaption, "Tiến độ");
-                    ppd.set_PlotMsgString(PlotMessageIndex.SheetProgressCaption, "Tờ đang in");
-                    ppd.LowerPlotProgressRange = 0;
-                    ppd.UpperPlotProgressRange = 100;
-                    ppd.PlotProgressPos = 0;
-                    ppd.OnBeginPlot();
-                    ppd.IsVisible = true;
-                    pe.BeginPlot(ppd, null);
-
-                    bool docOpen = false;
-                    for (int i = 0; i < use.Count; i++)
+                    if (cancelled) break;
+                    if (job.file != null)
                     {
-                        if (ppd.IsPlotCancelled) break;
-                        var it = use[i];
-                        var pi = MakeInfo(doc, tr, it, s);
-
-                        // mỗi "khoá" là 1 file: cả bộ (gộp) / 1 tờ (lẻ) / 1 nhóm
-                        bool firstOfDoc = i == 0 || Key(i) != Key(i - 1);
-                        bool last = i == use.Count - 1 || Key(i) != Key(i + 1);
-                        if (firstOfDoc)
-                        {
-                            string f = !s.ToFile ? null
-                                : byGroup ? Path.Combine(s.OutPath, SafeName(GroupOf(it)) + ".pdf")
-                                : s.Merge ? s.OutPath : Path.Combine(s.OutPath, FileNameOf(it, i));
-                            pe.BeginDocument(pi, doc.Name, null, 1, s.ToFile, f);
-                            docOpen = true;
-                            if (f != null) { files.Add(f); if (byGroup) groupFiles.Add($"{GroupOf(it)} → {Path.GetFileName(f)}"); }
-                        }
-
-                        ppd.StatusMsgString = $"Đang in {i + 1}/{use.Count}: {it.Number} {it.Name}";
-                        ppd.OnBeginSheet();
-                        ppd.LowerSheetProgressRange = 0;
-                        ppd.UpperSheetProgressRange = 100;
-                        ppd.SheetProgressPos = 0;
-                        var ppi = new PlotPageInfo();
-                        pe.BeginPage(ppi, pi, last, null);
-                        pe.BeginGenerateGraphics(null);
-                        ppd.SheetProgressPos = 50;
-                        pe.EndGenerateGraphics(null);
-                        pe.EndPage(null);
-                        ppd.SheetProgressPos = 100;
-                        ppd.OnEndSheet();
-                        ppd.PlotProgressPos = (int)(100.0 * (i + 1) / use.Count);
-                        done++;
-
-                        if (last) { pe.EndDocument(null); docOpen = false; }
+                        // file cũ đang mở trong trình xem PDF thì không ghi đè được
+                        try { if (File.Exists(job.file)) File.Delete(job.file); }
+                        catch { throw new IOException($"File \"{Path.GetFileName(job.file)}\" đang được mở ở chương trình khác (trình xem PDF?). Hãy đóng file đó rồi in lại."); }
                     }
-                    if (docOpen) pe.EndDocument(null);   // trường hợp dừng giữa chừng
-                    ppd.PlotProgressPos = 100;
-                    ppd.OnEndPlot();
-                    pe.EndPlot(null);
-                    tr.Commit();
+                    using (doc.LockDocument())
+                    using (var tr = db.TransactionManager.StartTransaction())
+                    using (var pe = PlotFactory.CreatePublishEngine())
+                    using (var ppd = new PlotProgressDialog(false, job.sheets.Count, true))
+                    {
+                        ppd.set_PlotMsgString(PlotMessageIndex.DialogTitle, "VXT - In hàng loạt" + (job.file != null ? " → " + Path.GetFileName(job.file) : ""));
+                        ppd.set_PlotMsgString(PlotMessageIndex.CancelJobButtonMessage, "Dừng in");
+                        ppd.set_PlotMsgString(PlotMessageIndex.CancelSheetButtonMessage, "Bỏ tờ này");
+                        ppd.set_PlotMsgString(PlotMessageIndex.SheetSetProgressCaption, "Tiến độ");
+                        ppd.set_PlotMsgString(PlotMessageIndex.SheetProgressCaption, "Tờ đang in");
+                        ppd.LowerPlotProgressRange = 0;
+                        ppd.UpperPlotProgressRange = 100;
+                        ppd.PlotProgressPos = 0;
+                        ppd.OnBeginPlot();
+                        ppd.IsVisible = true;
+                        pe.BeginPlot(ppd, null);
+                        for (int j = 0; j < job.sheets.Count; j++)
+                        {
+                            var it = job.sheets[j];
+                            var pi = MakeInfo(doc, tr, it, s);
+                            if (j == 0) pe.BeginDocument(pi, doc.Name, null, 1, s.ToFile, job.file);
+                            ppd.StatusMsgString = $"Đang in {done + 1}/{use.Count}: {it.Number} {it.Name}";
+                            ppd.OnBeginSheet();
+                            ppd.LowerSheetProgressRange = 0;
+                            ppd.UpperSheetProgressRange = 100;
+                            ppd.SheetProgressPos = 0;
+                            pe.BeginPage(new PlotPageInfo(), pi, j == job.sheets.Count - 1, null);
+                            pe.BeginGenerateGraphics(null);
+                            ppd.SheetProgressPos = 50;
+                            pe.EndGenerateGraphics(null);
+                            pe.EndPage(null);
+                            ppd.SheetProgressPos = 100;
+                            ppd.OnEndSheet();
+                            ppd.PlotProgressPos = (int)(100.0 * (j + 1) / job.sheets.Count);
+                            done++;
+                        }
+                        pe.EndDocument(null);
+                        ppd.PlotProgressPos = 100;
+                        ppd.OnEndPlot();
+                        pe.EndPlot(null);
+                        cancelled = ppd.IsPlotCancelled;
+                        tr.Commit();
+                    }
+                    if (job.file != null) files.Add(job.file);
                 }
             }
             finally
@@ -316,11 +326,53 @@ namespace VXT.GopCAD.DanhSo
                 }
                 catch { }
             }
+            // kiểm tra file PDF thật sự ghi xong, đọc được
+            var bad = new List<string>();
+            foreach (var f in files)
+            {
+                var why = CheckPdf(f);
+                if (why != null) bad.Add($"{Path.GetFileName(f)}: {why}");
+            }
             string msg = $"Đã in {done}/{use.Count} bản vẽ theo thứ tự ({use[0].Number} … {use[use.Count - 1].Number}).";
             if (byGroup) msg += $"\n{files.Count} file PDF theo nhóm trong thư mục: " + s.OutPath + "\n" + string.Join("\n", groupFiles);
             else if (s.ToFile) msg += s.Merge ? "\nFile PDF: " + s.OutPath : $"\n{files.Count} file PDF trong thư mục: " + s.OutPath;
             else msg += "\nĐã gửi tới máy in: " + s.Device;
+            if (cancelled) msg += "\n(Đã dừng in giữa chừng.)";
+            if (bad.Count > 0) msg += "\n\nCẢNH BÁO – file PDF chưa đúng:\n" + string.Join("\n", bad);
             return msg;
+        }
+
+        /// <summary>null nếu file PDF hợp lệ (có đầu %PDF và kết thúc %%EOF); ngược lại là lý do.</summary>
+        public static string CheckPdf(string f)
+        {
+            try
+            {
+                for (int k = 0; k < 20; k++)          // driver PDF có thể ghi xong chậm 1 chút
+                {
+                    var fi = new FileInfo(f);
+                    if (fi.Exists && fi.Length > 0)
+                    {
+                        try
+                        {
+                            using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                            {
+                                var head = new byte[5];
+                                fs.Read(head, 0, 5);
+                                if (System.Text.Encoding.ASCII.GetString(head) != "%PDF-") return "không phải định dạng PDF";
+                                int n = (int)Math.Min(2048, fs.Length);
+                                fs.Seek(-n, SeekOrigin.End);
+                                var tail = new byte[n];
+                                fs.Read(tail, 0, n);
+                                if (System.Text.Encoding.ASCII.GetString(tail).Contains("%%EOF")) return null;
+                            }
+                        }
+                        catch (IOException) { }
+                    }
+                    System.Threading.Thread.Sleep(250);
+                }
+                return File.Exists(f) ? "file chưa ghi xong / bị hỏng" : "không tạo được file";
+            }
+            catch (Exception ex) { return ex.Message; }
         }
     }
 
@@ -821,10 +873,30 @@ namespace VXT.GopCAD.DanhSo
             return true;
         }
 
+        // việc chờ chạy bằng lệnh AutoCAD thật (VXTINPDF_RUN): in / xem trước ổn định hơn chạy trực tiếp từ hộp thoại không chặn
+        internal static Action Pending;
+
+        private void RunAsCommand(Action a)
+        {
+            if (AcApp.DocumentManager.MdiActiveDocument != doc)
+            {
+                MessageBox.Show(this, "Hãy chuyển về bản vẽ \"" + Path.GetFileName(doc.Name) + "\" rồi thử lại.", "VXT");
+                return;
+            }
+            Pending = () =>
+            {
+                try { a(); }
+                catch (Exception ex) { AcApp.ShowAlertDialog("VXT: " + ex.Message); }
+                finally { try { Show(); Activate(); } catch { } }
+            };
+            Hide();
+            doc.SendStringToExecute("\u0003\u0003_VXTINPDF_RUN ", true, false, false);
+        }
+
         private void Go()
         {
             if (!ReadSettings(true)) return;
-            InCmd(() => DoPlot());
+            RunAsCommand(DoPlot);
         }
 
         private void DoPlot()
@@ -843,15 +915,11 @@ namespace VXT.GopCAD.DanhSo
             var use = Items.Where(i => i.Use).ToList();
             int row = grid.CurrentCell?.RowIndex ?? 0;
             int start = row >= 0 && row < Items.Count && Items[row].Use ? use.IndexOf(Items[row]) : 0;
-            InCmd(() =>
+            RunAsCommand(() =>
             {
                 bool plot = InEngine.Preview(doc, Items, S, Math.Max(0, start), out var err);
                 if (err != null) AcApp.ShowAlertDialog("Xem trước: " + err);
-                else if (plot)
-                {
-                    Show();
-                    if (ReadSettings(true)) DoPlot();
-                }
+                else if (plot && ReadSettings(true)) DoPlot();
             });
         }
     }
